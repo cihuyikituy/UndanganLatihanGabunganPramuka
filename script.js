@@ -89,6 +89,93 @@ backgroundMusic.addEventListener("pause", function () {
 const rsvpForm = document.getElementById("rsvp-form");
 const rsvpStatus = document.getElementById("rsvp-status");
 const rsvpSubmitButton = rsvpForm.querySelector('button[type="submit"]');
+const publicRsvpStatus = document.getElementById("public-rsvp-status");
+const publicRsvpList = document.getElementById("public-rsvp-list");
+const refreshPublicRsvpsButton = document.getElementById("refresh-public-rsvps");
+
+async function loadPublicRsvps() {
+  refreshPublicRsvpsButton.disabled = true;
+  publicRsvpStatus.textContent = "Memuat daftar konfirmasi...";
+
+  try {
+    const response = await fetch(
+      supabaseUrl + "/rest/v1/konfirmasi_publik?select=nama,kehadiran,pesan&order=nama.asc",
+      {
+        headers: {
+          apikey: supabasePublishableKey,
+          Authorization: "Bearer " + supabasePublishableKey
+        }
+      }
+    );
+
+    if (!response.ok) {
+      const errorDetails = await response.text();
+      throw new Error("HTTP " + response.status + (errorDetails ? ": " + errorDetails : ""));
+    }
+
+    const entries = await response.json();
+    if (!Array.isArray(entries)) {
+      throw new Error("Respons daftar konfirmasi bukan berupa daftar.");
+    }
+
+    const invalidEntry = entries.find(function (entry) {
+      return !entry ||
+        typeof entry.nama !== "string" ||
+        !entry.nama.trim() ||
+        (entry.kehadiran !== "hadir" && entry.kehadiran !== "tidak-hadir") ||
+        (entry.pesan !== null && typeof entry.pesan !== "string");
+    });
+    if (invalidEntry) {
+      throw new Error("Ada data konfirmasi dengan format yang tidak valid.");
+    }
+
+    const listItems = document.createDocumentFragment();
+    entries.forEach(function (entry) {
+      const item = document.createElement("li");
+      item.className = "public-rsvp-item";
+
+      const heading = document.createElement("div");
+      heading.className = "public-rsvp-item-heading";
+
+      const name = document.createElement("span");
+      name.className = "public-rsvp-name";
+      name.textContent = entry.nama.trim();
+
+      const attendance = document.createElement("span");
+      attendance.className = "public-rsvp-attendance";
+      attendance.textContent = entry.kehadiran === "hadir" ? "Hadir" : "Tidak hadir";
+      if (entry.kehadiran === "tidak-hadir") {
+        attendance.classList.add("is-not-attending");
+      }
+
+      heading.append(name, attendance);
+      item.appendChild(heading);
+
+      if (entry.pesan && entry.pesan.trim()) {
+        const message = document.createElement("p");
+        message.className = "public-rsvp-message";
+        message.textContent = entry.pesan.trim();
+        item.appendChild(message);
+      }
+
+      listItems.appendChild(item);
+    });
+
+    publicRsvpList.replaceChildren(listItems);
+    publicRsvpStatus.textContent = entries.length
+      ? "Menampilkan " + entries.length + " konfirmasi yang menyetujui publikasi."
+      : "Belum ada konfirmasi yang menyetujui untuk ditampilkan.";
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    publicRsvpStatus.textContent = "Daftar konfirmasi belum dapat dimuat. Silakan coba lagi nanti.";
+    console.error("Gagal memuat daftar konfirmasi publik:", detail);
+  } finally {
+    refreshPublicRsvpsButton.disabled = false;
+  }
+}
+
+refreshPublicRsvpsButton.addEventListener("click", loadPublicRsvps);
+loadPublicRsvps();
 
 rsvpForm.addEventListener("submit", async function (event) {
   event.preventDefault();
@@ -96,11 +183,18 @@ rsvpForm.addEventListener("submit", async function (event) {
   const payload = {
     nama: String(formData.get("nama") || "").trim(),
     kehadiran: formData.get("kehadiran"),
-    pesan: String(formData.get("pesan") || "").trim() || null
+    pesan: String(formData.get("pesan") || "").trim() || null,
+    tampilkan_publik: formData.get("tampilkan_publik") === "on"
   };
 
   if (!payload.nama) {
     rsvpStatus.textContent = "Nama lengkap wajib diisi.";
+    rsvpStatus.classList.add("is-error");
+    return;
+  }
+
+  if (!payload.tampilkan_publik) {
+    rsvpStatus.textContent = "Persetujuan publikasi wajib dicentang sebelum mengirim.";
     rsvpStatus.classList.add("is-error");
     return;
   }
@@ -130,6 +224,7 @@ rsvpForm.addEventListener("submit", async function (event) {
     rsvpForm.reset();
     document.getElementById("rsvp-name").value =
       recipientName && recipientName.trim() ? recipientName.trim() : payload.nama;
+    await loadPublicRsvps();
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     rsvpStatus.textContent =
